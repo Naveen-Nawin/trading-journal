@@ -1,8 +1,8 @@
 import React from 'react';
 import { X, Calendar, Clock } from 'lucide-react';
 import { useTrading } from '../../context/TradingContext';
-import { formatCurrencyRaw, formatR, formatPips, formatTimeDisplay, compareTradesDescending } from '../../utils/formatters';
-import { getEffectiveTradePips, getEffectiveTradeRR } from '../../utils/pipsAndRR';
+import { formatCurrencyRaw, formatPips, formatTimeDisplay, compareTradesDescending } from '../../utils/formatters';
+import { getEffectiveTradePips, getEffectiveTradeRR, getPairPipDetails } from '../../utils/pipsAndRR';
 
 export const DayTradesModal = () => {
   const { calendarDayModal, setCalendarDayModal, currency } = useTrading();
@@ -52,6 +52,8 @@ export const DayTradesModal = () => {
             const tradeProfit = (t.pnl || 0) >= 0;
             const effectivePips = getEffectiveTradePips(t);
             const effectiveRR = getEffectiveTradeRR(t);
+            const unitName = getPairPipDetails(t.pair).unitName;
+            const isOpen = t.status === 'OPEN';
 
             return (
               <div
@@ -85,19 +87,20 @@ export const DayTradesModal = () => {
 
                   <span
                     className={`font-num font-extrabold text-sm ${
-                      tradeProfit ? 'text-profit' : 'text-loss'
+                      isOpen ? 'text-sky-400' : tradeProfit ? 'text-profit' : 'text-loss'
                     }`}
                   >
-                    {formatCurrencyRaw(t.pnl, currency, true)}
+                    {isOpen ? 'OPEN' : formatCurrencyRaw(t.pnl, currency, true)}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-xs font-num text-muted-foreground">
                   <span>
-                    {t.entryPrice} → {t.exitPrice}
+                    {t.exitPrice != null ? `${t.entryPrice} → ${t.exitPrice}` : `${t.entryPrice}`}
+                    {t.lots ? ` · ${t.lots} lots` : ''}
                   </span>
                   <div className="flex items-center gap-2">
-                    <span>{effectivePips !== null ? `${formatPips(effectivePips)} pips` : '-'}</span>
+                    <span>{effectivePips !== null ? `${formatPips(effectivePips)} ${unitName}` : '-'}</span>
                     <span>·</span>
                     <span>{effectiveRR.formatted}</span>
                   </div>

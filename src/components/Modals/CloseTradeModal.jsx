@@ -3,9 +3,11 @@ import { X, CheckCircle2, ImagePlus } from 'lucide-react';
 import { useTrading } from '../../context/TradingContext';
 import { calculateRealizedTradeStats } from '../../utils/pipsAndRR';
 import { nowTimeFormatted } from '../../utils/formatters';
+import { compressImageFile } from '../../utils/imageHelper';
 
 export const CloseTradeModal = () => {
-  const { tradeToClose, setTradeToClose, closeTrade, currency } = useTrading();
+  const { tradeToClose, setTradeToClose, closeTrade, currency, usdToInrRate } = useTrading();
+  const activeRate = usdToInrRate || 93.51;
 
   const [exitPrice, setExitPrice] = useState('');
   const [pnl, setPnl] = useState('');
@@ -58,7 +60,7 @@ export const CloseTradeModal = () => {
         setRMultiple(stats.rMultiple);
       }
       if (!pnl && stats.estimatedPnl !== null) {
-        setPnl(stats.estimatedPnl);
+        setPnl(currency === 'INR' ? (stats.estimatedPnl * activeRate).toFixed(2) : stats.estimatedPnl);
       }
     }
   };
@@ -67,6 +69,9 @@ export const CloseTradeModal = () => {
     e.preventDefault();
 
     let finalPnl = parseFloat(pnl) || 0;
+    if (currency === 'INR') {
+      finalPnl = parseFloat((finalPnl / activeRate).toFixed(2));
+    }
     if (pips !== null && pips !== undefined && !isNaN(parseFloat(pips)) && parseFloat(pips) !== 0) {
       const pipsVal = parseFloat(pips);
       if (pipsVal < 0 && finalPnl > 0) {
@@ -79,8 +84,8 @@ export const CloseTradeModal = () => {
     closeTrade(tradeToClose.id, {
       exitPrice: parseFloat(exitPrice) || 0,
       pnl: finalPnl,
-      rMultiple: rMultiple ? parseFloat(rMultiple) : null,
-      pips: pips ? parseFloat(pips) : null,
+      rMultiple: rMultiple !== '' && rMultiple !== null && !isNaN(parseFloat(rMultiple)) ? parseFloat(rMultiple) : null,
+      pips: pips !== '' && pips !== null && !isNaN(parseFloat(pips)) ? parseFloat(pips) : null,
       date,
       time: closeTime,
       notes: notes.trim(),
@@ -278,12 +283,11 @@ export const CloseTradeModal = () => {
               type="file"
               accept="image/*"
               className="hidden"
-              onChange={(e) => {
+              onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (file) {
-                  const reader = new FileReader();
-                  reader.onloadend = () => setExitScreenshot(reader.result);
-                  reader.readAsDataURL(file);
+                  const compressed = await compressImageFile(file);
+                  if (compressed) setExitScreenshot(compressed);
                 }
               }}
             />

@@ -381,8 +381,8 @@ export const getEffectiveTradeRR = (trade) => {
   // but if no valid SL is set, risk was never defined, so R cannot be calculated)
   if (trade.rMultiple !== undefined && trade.rMultiple !== null && !isNaN(parseFloat(trade.rMultiple))) {
     const rVal = parseFloat(trade.rMultiple);
-    // If no SL was provided, risk is undefined -> display '-' instead of fake +0.00R or -1.0R
-    if (isNaN(sl) || sl <= 0 || rVal === 0 || rVal === -1 || rVal === 1.5) {
+    // If no SL was provided, risk is undefined -> display '-' instead of fake values
+    if (isNaN(sl) || sl <= 0) {
       return { ratio: null, formatted: '-', isPlanned: false };
     }
     return {

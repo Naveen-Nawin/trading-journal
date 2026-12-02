@@ -147,6 +147,16 @@ export const parseTimeToSeconds = (timeStr) => {
   return hours * 3600 + minutes * 60 + seconds;
 };
 
+export const parseLocalDate = (dateStr) => {
+  if (!dateStr) return null;
+  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+    const [y, m, d] = dateStr.trim().split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const parsed = new Date(dateStr);
+  return isNaN(parsed.getTime()) ? null : parsed;
+};
+
 /**
  * Returns a sortable unix timestamp (in milliseconds) for any trade
  * by accurately combining its execution Date and Time.
@@ -157,8 +167,8 @@ export const getTradeTimestamp = (trade) => {
   let dateMs = 0;
   if (dateStr) {
     const cleanDate = String(dateStr).slice(0, 10);
-    const d = new Date(cleanDate);
-    if (!isNaN(d.getTime())) {
+    const d = parseLocalDate(cleanDate);
+    if (d && !isNaN(d.getTime())) {
       dateMs = d.getTime();
     }
   }
@@ -166,16 +176,24 @@ export const getTradeTimestamp = (trade) => {
   const timeSecs = parseTimeToSeconds(trade.time || trade.opened_time || trade.exit_time);
   const totalMs = dateMs + timeSecs * 1000;
 
-  // Tie-breaker precision from ID timestamp if available
-  if (trade.id && typeof trade.id === 'string') {
-    const match = trade.id.match(/(?:tr|ocr)-(\d{10,13})/);
-    if (match) {
-      const idTime = parseInt(match[1], 10);
-      return totalMs > 0 ? totalMs * 1000 + (idTime % 1000) : idTime;
+  // Tie-breaker sub-second precision using ID timestamp without breaking millisecond scale
+  if (totalMs > 0) {
+    if (trade.id && typeof trade.id === 'string') {
+      const match = trade.id.match(/(?:tr|ocr)[-_](\d{10,13})/);
+      if (match) {
+        const idTime = parseInt(match[1], 10);
+        return totalMs + (idTime % 1000) / 1000;
+      }
     }
+    return totalMs;
   }
 
-  return totalMs;
+  if (trade.id && typeof trade.id === 'string') {
+    const match = trade.id.match(/(?:tr|ocr)[-_](\d{10,13})/);
+    if (match) return parseInt(match[1], 10);
+  }
+
+  return 0;
 };
 
 /**

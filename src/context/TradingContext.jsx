@@ -458,13 +458,15 @@ export const TradingProvider = ({ children }) => {
     return false;
   }, [user?.email]);
 
-  const todayDateStr = useMemo(() => {
+  const getLocalTodayStr = () => {
     const d = new Date();
     const year = d.getFullYear();
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
-  }, []);
+  };
+
+  const todayDateStr = getLocalTodayStr();
 
   const todayTrades = useMemo(() => {
     return trades.filter((t) => {
@@ -525,10 +527,16 @@ export const TradingProvider = ({ children }) => {
 
   // Actions
   const logTrade = async (newTrade) => {
+    const currentTodayStr = getLocalTodayStr();
+    const currentTodayCount = trades.filter((t) => {
+      const dateVal = t.date || t.opened_at || (t.closed_at ? t.closed_at.slice(0, 10) : '');
+      return dateVal && dateVal.slice(0, 10) === currentTodayStr;
+    }).length;
+
     // Check if daily limit reached
-    if (!isExemptFromDailyLimit && todayTradesCount >= 5) {
-      triggerDisciplineAlert('lock', todayTradesCount);
-      return false;
+    if (!isExemptFromDailyLimit && currentTodayCount >= 5) {
+      triggerDisciplineAlert('lock', currentTodayCount);
+      return { success: false, error: 'Daily limit reached (5/5 trades).' };
     }
 
     const tradeWithId = sanitizeTradeData({
@@ -536,13 +544,49 @@ export const TradingProvider = ({ children }) => {
       id: newTrade.id || `tr-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
     });
 
+    if (isSupabaseConfigured && user?.id) {
+      try {
+        const dbPayload = tradeToDb(tradeWithId, user.id);
+        let { error } = await supabase.from('trades').insert([dbPayload]);
+        if (error && error.message?.includes('exit_screenshot')) {
+          delete dbPayload.exit_screenshot;
+          ({ error } = await supabase.from('trades').insert([dbPayload]));
+        }
+        if (error) {
+          console.error('Supabase insert error:', error);
+          return { success: false, error: error.message || 'Failed to save trade to cloud database.' };
+        }
+      } catch (err) {
+        console.error('Supabase insert failed:', err);
+        return { success: false, error: err.message || 'Failed to save trade to cloud database.' };
+      }
+    } else if (token) {
+      try {
+        const res = await fetch('/api/trades', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(tradeWithId),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          return { success: false, error: errData.error || 'Failed to save trade to server.' };
+        }
+      } catch (err) {
+        console.error('Failed to sync trade to DB:', err);
+        return { success: false, error: err.message || 'Network error while saving trade.' };
+      }
+    }
+
     setTrades((prev) => [tradeWithId, ...prev].sort(compareTradesDescending));
 
     // Check trade count for today
     if (!isExemptFromDailyLimit) {
       const tradeDateVal = tradeWithId.date || tradeWithId.opened_at || (tradeWithId.closed_at ? tradeWithId.closed_at.slice(0, 10) : '');
-      const isTodayTrade = !tradeDateVal || tradeDateVal.slice(0, 10) === todayDateStr;
-      const newCount = isTodayTrade ? todayTradesCount + 1 : todayTradesCount;
+      const isTodayTrade = !tradeDateVal || tradeDateVal.slice(0, 10) === currentTodayStr;
+      const newCount = isTodayTrade ? currentTodayCount + 1 : currentTodayCount;
 
       if (newCount >= 5) {
         setTimeout(() => {
@@ -555,35 +599,11 @@ export const TradingProvider = ({ children }) => {
       }
     }
 
-    if (isSupabaseConfigured && user?.id) {
-      try {
-        const dbPayload = tradeToDb(tradeWithId, user.id);
-        const { error } = await supabase.from('trades').insert([dbPayload]);
-        if (error && error.message?.includes('exit_screenshot')) {
-          delete dbPayload.exit_screenshot;
-          await supabase.from('trades').insert([dbPayload]);
-        }
-      } catch (err) {
-        console.warn('Supabase insert failed:', err);
-      }
-    } else if (token) {
-      try {
-        await fetch('/api/trades', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(tradeWithId),
-        });
-      } catch (err) {
-        console.warn('Failed to sync trade to DB:', err);
-      }
-    }
-
     if (tradeWithId.status === 'CLOSED' && tradeWithId.pnl > 0) {
       triggerWinCelebration();
     }
+
+    return { success: true, trade: tradeWithId };
   };
 
   const logMultipleTrades = async (newTrades) => {
@@ -628,43 +648,56 @@ export const TradingProvider = ({ children }) => {
   };
 
   const closeTrade = async (tradeId, closeData) => {
-    let updatedTradeObj = null;
+    const existingTrade = trades.find((t) => t.id === tradeId);
+    const updatedTradeObj = existingTrade
+      ? sanitizeTradeData({
+          ...existingTrade,
+          ...closeData,
+          status: 'CLOSED',
+        })
+      : null;
 
     setTrades((prev) =>
       prev.map((trade) => {
         if (trade.id === tradeId) {
-          const updated = sanitizeTradeData({
+          return sanitizeTradeData({
             ...trade,
             ...closeData,
             status: 'CLOSED',
           });
-          updatedTradeObj = updated;
-          if (updated.pnl > 0) {
-            triggerWinCelebration();
-          }
-          return updated;
         }
         return trade;
       }).sort(compareTradesDescending)
     );
 
+    if (updatedTradeObj?.pnl > 0) {
+      triggerWinCelebration();
+    }
+
     if (isSupabaseConfigured && user?.id) {
       try {
         const payload = {
-          exit_price: closeData.exitPrice,
-          pnl: closeData.pnl,
-          pips: closeData.pips,
-          r_multiple: closeData.rMultiple,
+          exit_price: updatedTradeObj?.exitPrice ?? closeData.exitPrice,
+          pnl: updatedTradeObj?.pnl ?? closeData.pnl,
+          pips: updatedTradeObj?.pips ?? closeData.pips,
+          r_multiple: updatedTradeObj?.rMultiple ?? closeData.rMultiple,
           status: 'CLOSED',
+          followed_plan: Boolean(closeData.followedPlan ?? updatedTradeObj?.followedPlan),
           tags_json: JSON.stringify({
             tags: updatedTradeObj?.tags || [],
-            exitScreenshot: closeData.exitScreenshot || null,
+            exitScreenshot: closeData.exitScreenshot || updatedTradeObj?.exitScreenshot || null,
           }),
         };
+        if (closeData.date) {
+          payload.date = closeData.date;
+        }
+        if (closeData.time) {
+          payload.time = closeData.time;
+        }
         if (closeData.exitScreenshot) {
           payload.exit_screenshot = closeData.exitScreenshot;
         }
-        if (closeData.notes) {
+        if (closeData.notes !== undefined) {
           payload.notes = closeData.notes;
         }
         const { error } = await supabase
@@ -688,7 +721,7 @@ export const TradingProvider = ({ children }) => {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify(closeData),
+          body: JSON.stringify(updatedTradeObj || { ...closeData, status: 'CLOSED' }),
         });
       } catch (err) {
         console.warn('Failed to update close trade in DB:', err);

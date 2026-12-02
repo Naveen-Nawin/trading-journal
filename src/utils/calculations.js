@@ -202,7 +202,14 @@ export const calculateCalendarMonth = (trades = [], year, month) => {
   trades
     .filter((t) => t.status === 'CLOSED')
     .forEach((t) => {
-      const d = new Date(t.date);
+      const rawDate = String(t.date || t.opened_at || '').slice(0, 10);
+      let d;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+        const [y, m, day] = rawDate.split('-').map(Number);
+        d = new Date(y, m - 1, day);
+      } else {
+        d = new Date(t.date);
+      }
       if (!isNaN(d.getTime())) {
         const tYear = d.getFullYear();
         const tMonth = d.getMonth();

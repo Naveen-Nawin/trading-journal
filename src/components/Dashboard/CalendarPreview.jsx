@@ -8,26 +8,8 @@ export const CalendarPreview = () => {
   const { trades, currency, setCalendarDayModal } = useTrading();
 
   const now = new Date();
-  // Default to November 2026 or current date based on trade dates
-  const [currentYear, setCurrentYear] = useState(() => {
-    if (trades && trades.length > 0) {
-      const dates = trades.map((t) => new Date(t.date || t.opened_at)).filter((d) => !isNaN(d.getTime()));
-      if (dates.length > 0) {
-        return dates[0].getFullYear();
-      }
-    }
-    return 2026;
-  });
-
-  const [currentMonth, setCurrentMonth] = useState(() => {
-    if (trades && trades.length > 0) {
-      const dates = trades.map((t) => new Date(t.date || t.opened_at)).filter((d) => !isNaN(d.getTime()));
-      if (dates.length > 0) {
-        return dates[0].getMonth();
-      }
-    }
-    return 10; // November (0-indexed)
-  });
+  const [currentYear, setCurrentYear] = useState(() => now.getFullYear());
+  const [currentMonth, setCurrentMonth] = useState(() => now.getMonth());
 
   const monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',

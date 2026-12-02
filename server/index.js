@@ -136,31 +136,59 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 // TRADES ROUTES (Authenticated per user)
 // ==========================================
 
+const parseTagsJson = (raw) => {
+  if (!raw) return { tags: [], exitScreenshot: null };
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return { tags: parsed, exitScreenshot: null };
+    if (parsed && typeof parsed === 'object') {
+      return {
+        tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+        exitScreenshot: parsed.exitScreenshot || null,
+      };
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return { tags: [], exitScreenshot: null };
+};
+
+const encodeTagsJson = (tags = [], exitScreenshot = null) => {
+  if (exitScreenshot) {
+    return JSON.stringify({ tags: Array.isArray(tags) ? tags : [], exitScreenshot });
+  }
+  return JSON.stringify(Array.isArray(tags) ? tags : []);
+};
+
 // Helper to format DB trade into frontend model
-const mapTradeFromDb = (row) => ({
-  id: row.id,
-  pair: row.pair,
-  direction: row.direction,
-  lots: row.lots,
-  entryPrice: row.entry_price,
-  exitPrice: row.exit_price,
-  stopLoss: row.stop_loss,
-  takeProfit: row.take_profit,
-  pnl: row.pnl,
-  pips: row.pips,
-  rMultiple: row.r_multiple,
-  date: row.date,
-  time: row.time,
-  session: row.session,
-  status: row.status,
-  setupTag: row.setup_tag,
-  tags: row.tags_json ? JSON.parse(row.tags_json) : [],
-  emotion: row.emotion,
-  notes: row.notes,
-  screenshot: row.screenshot,
-  followedPlan: Boolean(row.followed_plan),
-  createdAt: row.created_at,
-});
+const mapTradeFromDb = (row) => {
+  const meta = parseTagsJson(row.tags_json);
+  return {
+    id: row.id,
+    pair: row.pair,
+    direction: row.direction,
+    lots: row.lots,
+    entryPrice: row.entry_price,
+    exitPrice: row.exit_price,
+    stopLoss: row.stop_loss,
+    takeProfit: row.take_profit,
+    pnl: row.pnl,
+    pips: row.pips,
+    rMultiple: row.r_multiple,
+    date: row.date,
+    time: row.time,
+    session: row.session,
+    status: row.status,
+    setupTag: row.setup_tag,
+    tags: meta.tags,
+    emotion: row.emotion,
+    notes: row.notes,
+    screenshot: row.screenshot,
+    exitScreenshot: meta.exitScreenshot || null,
+    followedPlan: Boolean(row.followed_plan),
+    createdAt: row.created_at,
+  };
+};
 
 // Get all trades for user
 app.get('/api/trades', requireAuth, (req, res) => {
@@ -206,7 +234,7 @@ app.post('/api/trades', requireAuth, (req, res) => {
       t.session || 'London',
       t.status || 'CLOSED',
       t.setupTag || 'general',
-      JSON.stringify(t.tags || []),
+      encodeTagsJson(t.tags, t.exitScreenshot),
       t.emotion || 'calm',
       t.notes || '',
       t.screenshot || '',
@@ -382,16 +410,27 @@ app.post('/api/trades/restore', requireAuth, (req, res) => {
   }
 });
 
-// Update trade
+// Update trade (supports both full updates and partial close-trade updates)
 app.put('/api/trades/:id', requireAuth, (req, res) => {
   try {
     const { id } = req.params;
     const t = req.body;
 
-    const existing = db.prepare('SELECT id FROM trades WHERE id = ? AND user_id = ?').get(id, req.user.id);
+    const existing = db.prepare('SELECT * FROM trades WHERE id = ? AND user_id = ?').get(id, req.user.id);
     if (!existing) {
       return res.status(404).json({ error: 'Trade not found.' });
     }
+
+    const existingMeta = parseTagsJson(existing.tags_json);
+    const nextTags = Array.isArray(t.tags) ? t.tags : existingMeta.tags;
+    const nextExitScreenshot = t.exitScreenshot !== undefined ? t.exitScreenshot : existingMeta.exitScreenshot;
+
+    const parseOptNum = (val, fallback) => {
+      if (val === undefined) return fallback;
+      if (val === null || val === '') return null;
+      const num = parseFloat(val);
+      return isNaN(num) ? fallback : num;
+    };
 
     db.prepare(`
       UPDATE trades SET
@@ -401,26 +440,26 @@ app.put('/api/trades/:id', requireAuth, (req, res) => {
         tags_json = ?, emotion = ?, notes = ?, screenshot = ?, followed_plan = ?
       WHERE id = ? AND user_id = ?
     `).run(
-      (t.pair || '').toUpperCase(),
-      (t.direction || 'BUY').toUpperCase(),
-      parseFloat(t.lots) || 0.1,
-      parseFloat(t.entryPrice) || 0,
-      t.exitPrice !== null && t.exitPrice !== undefined && t.exitPrice !== '' ? parseFloat(t.exitPrice) : null,
-      t.stopLoss ? parseFloat(t.stopLoss) : null,
-      t.takeProfit ? parseFloat(t.takeProfit) : null,
-      t.pnl !== null && t.pnl !== undefined && t.pnl !== '' ? parseFloat(t.pnl) : null,
-      t.pips !== null && t.pips !== undefined ? parseFloat(t.pips) : null,
-      t.rMultiple !== null && t.rMultiple !== undefined ? parseFloat(t.rMultiple) : null,
-      t.date || new Date().toISOString().split('T')[0],
-      t.time || '',
-      t.session || 'London',
-      t.status || 'CLOSED',
-      t.setupTag || 'general',
-      JSON.stringify(t.tags || []),
-      t.emotion || 'calm',
-      t.notes || '',
-      t.screenshot || '',
-      t.followedPlan ? 1 : 0,
+      t.pair ? String(t.pair).toUpperCase() : existing.pair,
+      t.direction ? String(t.direction).toUpperCase() : existing.direction,
+      t.lots !== undefined ? (parseFloat(t.lots) || existing.lots) : existing.lots,
+      t.entryPrice !== undefined ? (parseFloat(t.entryPrice) ?? existing.entry_price) : existing.entry_price,
+      parseOptNum(t.exitPrice, existing.exit_price),
+      parseOptNum(t.stopLoss, existing.stop_loss),
+      parseOptNum(t.takeProfit, existing.take_profit),
+      parseOptNum(t.pnl, existing.pnl),
+      parseOptNum(t.pips, existing.pips),
+      parseOptNum(t.rMultiple, existing.r_multiple),
+      t.date || existing.date,
+      t.time !== undefined ? t.time : existing.time,
+      t.session || existing.session,
+      t.status || existing.status,
+      t.setupTag || existing.setup_tag,
+      encodeTagsJson(nextTags, nextExitScreenshot),
+      t.emotion || existing.emotion,
+      t.notes !== undefined ? t.notes : existing.notes,
+      t.screenshot !== undefined ? t.screenshot : existing.screenshot,
+      t.followedPlan !== undefined ? (t.followedPlan ? 1 : 0) : existing.followed_plan,
       id,
       req.user.id
     );

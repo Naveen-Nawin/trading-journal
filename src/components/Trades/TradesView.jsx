@@ -370,7 +370,7 @@ export const TradesView = () => {
                     })()}
                   </span>
                   <span>
-                    {isOpen ? t.entryPrice : `${t.entryPrice} → ${t.exitPrice}`}
+                    {isOpen || t.exitPrice == null ? t.entryPrice : `${t.entryPrice} → ${t.exitPrice}`}
                   </span>
                 </div>
 
@@ -567,7 +567,7 @@ export const TradesView = () => {
 
                         {/* Entry -> Exit */}
                         <td className="py-3.5 px-3 text-muted-foreground font-num">
-                          {isOpen ? (
+                          {isOpen || trade.exitPrice == null ? (
                             <span className="text-foreground font-semibold">{trade.entryPrice}</span>
                           ) : (
                             <span>

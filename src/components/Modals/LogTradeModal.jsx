@@ -1,17 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, ImagePlus, Camera, Sparkles, Lock, AlertTriangle, ShieldAlert } from 'lucide-react';
+import { X, ImagePlus, Camera, Lock, AlertTriangle, AlertCircle } from 'lucide-react';
 import { useTrading } from '../../context/TradingContext';
 import { SESSIONS_LIST, isSessionActiveNow, getCurrentLiveSessionId } from '../../utils/sessionConfig';
 import { calculatePlannedRR, calculateRealizedTradeStats, getPairPipDetails } from '../../utils/pipsAndRR';
-import { nowTimeFormatted, formatTimeDisplay } from '../../utils/formatters';
-
-const SESSIONS = [
-  { value: 'London', label: 'London' },
-  { value: 'New York', label: 'New York' },
-  { value: 'Tokyo', label: 'Tokyo' },
-  { value: 'London/NY Overlap', label: 'London/NY Overlap' },
-  { value: 'Sydney', label: 'Sydney' },
-];
+import { nowTimeFormatted } from '../../utils/formatters';
+import { compressImageFile } from '../../utils/imageHelper';
 
 const EMOTIONS = [
   'calm',
@@ -52,6 +45,7 @@ export const LogTradeModal = () => {
     logTrade,
     rules,
     currency,
+    usdToInrRate,
     setIsScanModalOpen,
     todayTradesCount,
     isDailyLocked,
@@ -70,6 +64,7 @@ export const LogTradeModal = () => {
   const [exitPrice, setExitPrice] = useState('');
   const [pnl, setPnl] = useState('');
   const [closedAt, setClosedAt] = useState(todayFormatted());
+  const [closedAtTouched, setClosedAtTouched] = useState(false);
   const [emotion, setEmotion] = useState('calm');
   const [openedAt, setOpenedAt] = useState(todayFormatted());
   const [entryTime, setEntryTime] = useState(() => nowTimeFormatted());
@@ -80,6 +75,8 @@ export const LogTradeModal = () => {
   const [preview, setPreview] = useState(null);
   const [exitPreview, setExitPreview] = useState(null);
   const [followedPlan, setFollowedPlan] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   const fileRef = useRef(null);
   const exitFileRef = useRef(null);
@@ -88,6 +85,7 @@ export const LogTradeModal = () => {
   const plannedRR = calculatePlannedRR(pair, direction, entryPrice, stopLoss, takeProfit);
   const realizedStats = calculateRealizedTradeStats(pair, direction, entryPrice, exitPrice, stopLoss, lots);
   const pipDetails = getPairPipDetails(pair);
+  const activeRate = usdToInrRate || 93.51;
 
   useEffect(() => {
     if (isLogTradeOpen) {
@@ -96,6 +94,8 @@ export const LogTradeModal = () => {
       } else if (isDailyWarning) {
         triggerDisciplineAlert('warning', todayTradesCount);
       }
+      const todayStr = todayFormatted();
+      const nowTime = nowTimeFormatted();
       setPair('XAUUSD');
       setDirection('buy');
       setLots('');
@@ -106,17 +106,20 @@ export const LogTradeModal = () => {
       setIsClosed(false);
       setExitPrice('');
       setPnl('');
-      setClosedAt(todayFormatted());
+      setClosedAt(todayStr);
+      setClosedAtTouched(false);
       setEmotion('calm');
-      setOpenedAt(todayFormatted());
-      setEntryTime(nowTimeFormatted());
-      setExitTime(nowTimeFormatted());
+      setOpenedAt(todayStr);
+      setEntryTime(nowTime);
+      setExitTime(nowTime);
       setTags(['breakout']);
       setCustomTag('');
       setNotes('');
       setPreview(null);
       setExitPreview(null);
       setFollowedPlan(false);
+      setIsSubmitting(false);
+      setSubmitError('');
     }
   }, [isLogTradeOpen, isDailyLocked, isDailyWarning]);
 
@@ -130,25 +133,31 @@ export const LogTradeModal = () => {
     );
   };
 
+  const addCustomTag = () => {
+    const clean = customTag.trim().toLowerCase();
+    if (!clean) return;
+    if (!tags.includes(clean)) {
+      setTags((prev) => [...prev, clean]);
+    }
+    setCustomTag('');
+  };
+
   const handleCustomTagKeyDown = (e) => {
     if (e.key === 'Enter' && customTag.trim()) {
       e.preventDefault();
-      const clean = customTag.trim().toLowerCase();
-      if (!tags.includes(clean)) {
-        setTags((prev) => [...prev, clean]);
-      }
-      setCustomTag('');
+      addCustomTag();
     }
   };
 
-  const handleFileChange = (e) => {
+  const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setPreview(reader.result);
-      };
-      reader.readAsDataURL(file);
+      try {
+        const compressed = await compressImageFile(file);
+        if (compressed) setPreview(compressed);
+      } catch {
+        setSubmitError('Could not read the selected entry chart image.');
+      }
     }
   };
 
@@ -162,20 +171,46 @@ export const LogTradeModal = () => {
     if (exitFileRef.current) exitFileRef.current.value = '';
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setSubmitError('');
 
     if (isDailyLocked) {
       triggerDisciplineAlert('lock', todayTradesCount);
       return;
     }
 
-    if (!pair.trim() || entryPrice === '' || lots === '') return;
+    const cleanPair = pair.trim().toUpperCase().replace(/[/\-_\s]+/g, '');
+    const parsedLots = parseFloat(lots);
+    const entry = parseFloat(entryPrice);
+    const exit = exitPrice !== '' ? parseFloat(exitPrice) : NaN;
+    const slNum = stopLoss !== '' ? parseFloat(stopLoss) : null;
+    const tpNum = takeProfit !== '' ? parseFloat(takeProfit) : null;
+
+    if (!cleanPair) {
+      setSubmitError('Please enter a valid trading pair (e.g. XAUUSD, EURUSD).');
+      return;
+    }
+    if (isNaN(parsedLots) || parsedLots <= 0) {
+      setSubmitError('Please enter a valid lot size greater than 0.');
+      return;
+    }
+    if (isNaN(entry) || entry <= 0) {
+      setSubmitError('Please enter a valid entry price greater than 0.');
+      return;
+    }
+    if (isClosed && exitPrice !== '' && (isNaN(exit) || exit <= 0)) {
+      setSubmitError('Exit price must be a valid positive number.');
+      return;
+    }
+    if (isClosed && (pnl === '' || isNaN(parseFloat(pnl)))) {
+      setSubmitError('Please enter the realized P&L for this closed trade.');
+      return;
+    }
 
     let pipsNum = null;
     let rNum = null;
-    const entry = parseFloat(entryPrice);
-    const exit = parseFloat(exitPrice);
 
     if (isClosed && !isNaN(entry) && !isNaN(exit)) {
       pipsNum = realizedStats.pips;
@@ -185,6 +220,10 @@ export const LogTradeModal = () => {
     }
 
     let finalPnl = isClosed && pnl !== '' ? parseFloat(pnl) : null;
+    if (finalPnl !== null && currency === 'INR') {
+      finalPnl = parseFloat((finalPnl / activeRate).toFixed(2));
+    }
+
     if (finalPnl !== null && pipsNum !== null && pipsNum !== 0) {
       if (pipsNum < 0 && finalPnl > 0) {
         finalPnl = -Math.abs(finalPnl);
@@ -193,15 +232,18 @@ export const LogTradeModal = () => {
       }
     }
 
+    const pendingTag = customTag.trim().toLowerCase();
+    const finalTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags;
+
     const tradeData = {
-      pair: pair.trim().toUpperCase(),
+      pair: cleanPair,
       direction: direction.toUpperCase(),
       session,
-      lots: parseFloat(lots) || 0.1,
+      lots: parsedLots,
       entryPrice: entry,
-      exitPrice: isClosed && exitPrice ? parseFloat(exitPrice) : null,
-      stopLoss: stopLoss ? parseFloat(stopLoss) : null,
-      takeProfit: takeProfit ? parseFloat(takeProfit) : null,
+      exitPrice: isClosed && exitPrice !== '' && !isNaN(exit) ? exit : null,
+      stopLoss: slNum !== null && !isNaN(slNum) ? slNum : null,
+      takeProfit: tpNum !== null && !isNaN(tpNum) ? tpNum : null,
       pnl: finalPnl,
       rMultiple: rNum,
       pips: pipsNum,
@@ -212,8 +254,8 @@ export const LogTradeModal = () => {
       opened_at: openedAt,
       closed_at: isClosed ? closedAt : null,
       status: isClosed ? 'CLOSED' : 'OPEN',
-      setupTag: tags[0] || 'general',
-      tags,
+      setupTag: finalTags[0] || 'general',
+      tags: finalTags,
       emotion,
       followedPlan,
       notes: notes.trim(),
@@ -221,8 +263,20 @@ export const LogTradeModal = () => {
       exitScreenshot: isClosed ? (exitPreview || '') : '',
     };
 
-    logTrade(tradeData);
-    setIsLogTradeOpen(false);
+    setIsSubmitting(true);
+    try {
+      const result = await logTrade(tradeData);
+      if (result && result.success === false) {
+        setSubmitError(result.error || 'Failed to save trade. Please try again.');
+        setIsSubmitting(false);
+        return;
+      }
+      setIsLogTradeOpen(false);
+    } catch (err) {
+      setSubmitError(err.message || 'Unexpected error while saving trade.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const allTagOptions = Array.from(new Set([...DEFAULT_TAGS, ...tags]));
@@ -595,33 +649,64 @@ export const LogTradeModal = () => {
                 </div>
 
                 {/* Realized Stats & Auto P&L helper */}
-                {realizedStats.pips !== null && (
-                  <div className="col-span-2 p-2.5 rounded-xl border border-border/80 bg-secondary/30 flex flex-wrap items-center justify-between gap-2 text-xs font-num animate-rise">
-                    <div className="flex items-center gap-3">
-                      <span className={`font-bold ${realizedStats.pips >= 0 ? 'text-profit' : 'text-loss'}`}>
-                        {realizedStats.pips >= 0 ? '+' : ''}{realizedStats.pips} {pipDetails.unitName}
-                      </span>
-                      {realizedStats.rMultiple !== null && (
-                        <span className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${
-                          realizedStats.rMultiple >= 0
-                            ? 'bg-profit/20 text-profit border border-profit/35'
-                            : 'bg-loss/20 text-loss border border-loss/35'
-                        }`}>
-                          {realizedStats.rMultipleFormatted} Multiple
-                        </span>
+                {realizedStats.pips !== null && (() => {
+                  const estDisplayValue =
+                    realizedStats.estimatedPnl !== null
+                      ? currency === 'INR'
+                        ? (realizedStats.estimatedPnl * activeRate).toFixed(2)
+                        : String(realizedStats.estimatedPnl)
+                      : null;
+                  const estLabel =
+                    realizedStats.estimatedPnl !== null
+                      ? currency === 'INR'
+                        ? `₹${(realizedStats.estimatedPnl * activeRate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        : `$${realizedStats.estimatedPnl}`
+                      : null;
+                  const parsedPnlNum = pnl !== '' ? parseFloat(pnl) : NaN;
+                  const hasSignConflict =
+                    !isNaN(parsedPnlNum) &&
+                    parsedPnlNum !== 0 &&
+                    realizedStats.pips !== 0 &&
+                    ((realizedStats.pips < 0 && parsedPnlNum > 0) || (realizedStats.pips > 0 && parsedPnlNum < 0));
+
+                  return (
+                    <div className="col-span-2 space-y-1.5">
+                      <div className="p-2.5 rounded-xl border border-border/80 bg-secondary/30 flex flex-wrap items-center justify-between gap-2 text-xs font-num animate-rise">
+                        <div className="flex items-center gap-3">
+                          <span className={`font-bold ${realizedStats.pips >= 0 ? 'text-profit' : 'text-loss'}`}>
+                            {realizedStats.pips >= 0 ? '+' : ''}{realizedStats.pips} {pipDetails.unitName}
+                          </span>
+                          {realizedStats.rMultiple !== null && (
+                            <span className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${
+                              realizedStats.rMultiple >= 0
+                                ? 'bg-profit/20 text-profit border border-profit/35'
+                                : 'bg-loss/20 text-loss border border-loss/35'
+                            }`}>
+                              {realizedStats.rMultipleFormatted} Multiple
+                            </span>
+                          )}
+                        </div>
+                        {estDisplayValue !== null && String(pnl) !== estDisplayValue && (
+                          <button
+                            type="button"
+                            onClick={() => setPnl(estDisplayValue)}
+                            className="text-[11px] text-primary hover:underline font-bold cursor-pointer"
+                          >
+                            Auto-fill est. P&L: {estLabel}
+                          </button>
+                        )}
+                      </div>
+                      {hasSignConflict && (
+                        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[11px]">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                          <span>
+                            Pips ({realizedStats.pips > 0 ? `+${realizedStats.pips}` : realizedStats.pips}) and P&amp;L sign differ — P&amp;L sign will auto-align with realized pips.
+                          </span>
+                        </div>
                       )}
                     </div>
-                    {realizedStats.estimatedPnl !== null && pnl === '' && (
-                      <button
-                        type="button"
-                        onClick={() => setPnl(String(realizedStats.estimatedPnl))}
-                        className="text-[11px] text-primary hover:underline font-bold cursor-pointer"
-                      >
-                        Auto-fill est. P&L: ${realizedStats.estimatedPnl}
-                      </button>
-                    )}
-                  </div>
-                )}
+                  );
+                })()}
                 <div className="space-y-1.5">
                   <label className="block text-muted-foreground text-xs font-medium">
                     Close date
@@ -629,7 +714,10 @@ export const LogTradeModal = () => {
                   <input
                     type="date"
                     value={closedAt}
-                    onChange={(e) => setClosedAt(e.target.value)}
+                    onChange={(e) => {
+                      setClosedAtTouched(true);
+                      setClosedAt(e.target.value);
+                    }}
                     className="w-full bg-secondary/40 text-foreground font-num text-xs border border-border rounded-xl px-3 py-2.5 focus:outline-hidden focus:border-primary"
                   />
                 </div>
@@ -682,7 +770,13 @@ export const LogTradeModal = () => {
               <input
                 type="date"
                 value={openedAt}
-                onChange={(e) => setOpenedAt(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setOpenedAt(val);
+                  if (!closedAtTouched) {
+                    setClosedAt(val);
+                  }
+                }}
                 className="w-full bg-secondary/40 text-foreground font-num text-xs border border-border rounded-xl px-3.5 py-2.5 focus:outline-hidden focus:border-primary"
               />
             </div>
@@ -727,14 +821,25 @@ export const LogTradeModal = () => {
                 );
               })}
             </div>
-            <input
-              type="text"
-              value={customTag}
-              onChange={(e) => setCustomTag(e.target.value)}
-              onKeyDown={handleCustomTagKeyDown}
-              placeholder="Type a custom tag + Enter"
-              className="w-full bg-secondary/40 text-xs text-foreground placeholder-muted-foreground/50 border border-border rounded-xl px-3.5 py-2.5 focus:outline-hidden focus:border-primary"
-            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={customTag}
+                onChange={(e) => setCustomTag(e.target.value)}
+                onKeyDown={handleCustomTagKeyDown}
+                placeholder="Type a custom tag + Enter"
+                className="flex-1 bg-secondary/40 text-xs text-foreground placeholder-muted-foreground/50 border border-border rounded-xl px-3.5 py-2.5 focus:outline-hidden focus:border-primary"
+              />
+              {customTag.trim() && (
+                <button
+                  type="button"
+                  onClick={addCustomTag}
+                  className="px-3.5 py-2 rounded-xl bg-profit/15 hover:bg-profit/25 text-profit border border-profit/40 text-xs font-bold transition cursor-pointer shrink-0"
+                >
+                  + Add
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Row 6: Notes */}
@@ -828,14 +933,15 @@ export const LogTradeModal = () => {
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (file) {
-                      const reader = new FileReader();
-                      reader.onloadend = () => {
-                        setExitPreview(reader.result);
-                      };
-                      reader.readAsDataURL(file);
+                      try {
+                        const compressed = await compressImageFile(file);
+                        if (compressed) setExitPreview(compressed);
+                      } catch {
+                        setSubmitError('Could not read the selected exit chart image.');
+                      }
                     }
                   }}
                 />
@@ -868,20 +974,29 @@ export const LogTradeModal = () => {
             </button>
           </div>
 
+          {submitError && (
+            <div className="flex items-center gap-2 p-3 rounded-xl bg-loss/10 border border-loss/40 text-loss text-xs font-medium animate-fadeIn">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           {/* Footer Actions */}
           <div className="flex justify-end gap-2.5 pt-2 border-t border-border">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={() => setIsLogTradeOpen(false)}
-              className="px-4 py-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground rounded-xl bg-secondary/50 border border-border hover:bg-secondary transition cursor-pointer"
+              className="px-4 py-2.5 text-xs font-semibold text-muted-foreground hover:text-foreground rounded-xl bg-secondary/50 border border-border hover:bg-secondary transition cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs rounded-xl shadow-xs transition-all duration-150 cursor-pointer hover:shadow-[0_0_15px_rgba(18,213,134,0.35)] active:scale-95"
+              disabled={isSubmitting}
+              className="px-5 py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs rounded-xl shadow-xs transition-all duration-150 cursor-pointer hover:shadow-[0_0_15px_rgba(18,213,134,0.35)] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Log trade
+              {isSubmitting ? 'Saving trade...' : 'Log trade'}
             </button>
           </div>
         </form>

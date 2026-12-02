@@ -3,9 +3,11 @@ import { X, Save, ImagePlus, AlertCircle, AlertTriangle } from 'lucide-react';
 import { useTrading } from '../../context/TradingContext';
 import { SESSIONS_LIST, isSessionActiveNow } from '../../utils/sessionConfig';
 import { calculatePlannedRR, calculateRealizedTradeStats, getPairPipDetails } from '../../utils/pipsAndRR';
+import { compressImageFile } from '../../utils/imageHelper';
 
 export const EditTradeModal = () => {
-  const { tradeToEdit, setTradeToEdit, updateTrade, currency } = useTrading();
+  const { tradeToEdit, setTradeToEdit, updateTrade, currency, usdToInrRate } = useTrading();
+  const activeRate = usdToInrRate || 93.51;
 
   const [formData, setFormData] = useState(null);
   const entryFileRef = useRef(null);
@@ -13,8 +15,13 @@ export const EditTradeModal = () => {
 
   useEffect(() => {
     if (tradeToEdit) {
-      setFormData({ ...tradeToEdit });
+      const displayPnl =
+        tradeToEdit.pnl != null && tradeToEdit.pnl !== '' && currency === 'INR'
+          ? (parseFloat(tradeToEdit.pnl) * activeRate).toFixed(2)
+          : tradeToEdit.pnl;
+      setFormData({ ...tradeToEdit, pnl: displayPnl });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tradeToEdit]);
 
   if (!tradeToEdit || !formData) return null;
@@ -59,6 +66,9 @@ export const EditTradeModal = () => {
     }
 
     let finalPnl = formData.status === 'CLOSED' ? (formData.pnl !== '' && formData.pnl != null ? parseFloat(formData.pnl) : 0) : null;
+    if (finalPnl !== null && currency === 'INR') {
+      finalPnl = parseFloat((finalPnl / activeRate).toFixed(2));
+    }
     if (finalPnl !== null && pips !== null && pips !== 0) {
       if (pips < 0 && finalPnl > 0) {
         finalPnl = -Math.abs(finalPnl);
@@ -414,12 +424,11 @@ export const EditTradeModal = () => {
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (file) {
-                    const reader = new FileReader();
-                    reader.onloadend = () => handleChange('screenshot', reader.result);
-                    reader.readAsDataURL(file);
+                    const compressed = await compressImageFile(file);
+                    if (compressed) handleChange('screenshot', compressed);
                   }
                 }}
               />
@@ -462,12 +471,11 @@ export const EditTradeModal = () => {
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (file) {
-                    const reader = new FileReader();
-                    reader.onloadend = () => handleChange('exitScreenshot', reader.result);
-                    reader.readAsDataURL(file);
+                    const compressed = await compressImageFile(file);
+                    if (compressed) handleChange('exitScreenshot', compressed);
                   }
                 }}
               />
