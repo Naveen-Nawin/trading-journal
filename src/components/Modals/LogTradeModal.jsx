@@ -28,6 +28,7 @@ const DEFAULT_TAGS = [
   's/r',
   'supply/demand',
   'fibonacci',
+  'liquidity',
 ];
 
 const todayFormatted = () => {
