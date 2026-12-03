@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, Plus, Lock, AlertTriangle } from 'lucide-react';
+import { Sparkles, Plus, AlertTriangle } from 'lucide-react';
 import { useTrading } from '../../context/TradingContext';
 import { formatCurrencyRaw, formatR } from '../../utils/formatters';
 import { EquityCurveChart } from './EquityCurveChart';
@@ -17,7 +17,6 @@ export const DashboardView = () => {
     setIsLogTradeOpen,
     loadSampleTrades,
     todayTradesCount,
-    isDailyLocked,
     isDailyWarning,
     triggerDisciplineAlert,
   } = useTrading();
@@ -114,31 +113,8 @@ export const DashboardView = () => {
         </h1>
       </div>
 
-      {/* Daily Discipline & Lock Banner */}
-      {isDailyLocked ? (
-        <div
-          onClick={() => triggerDisciplineAlert('lock', todayTradesCount)}
-          className="animate-rise rounded-xl border border-loss/60 bg-loss/15 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 cursor-pointer shadow-[0_0_25px_rgba(239,68,68,0.25)] hover:border-loss transition"
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-lg bg-loss/20 text-loss border border-loss/40 shrink-0">
-              <Lock className="w-5 h-5 animate-pulse" />
-            </div>
-            <div>
-              <p className="text-xs font-bold text-loss tracking-wide flex items-center gap-2">
-                <span>DAILY LIMIT REACHED (5/5 TRADES)</span>
-                <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-loss/30 text-white font-bold">LOCKED</span>
-              </p>
-              <p className="text-sm font-bold text-red-100 mt-0.5">
-                “Emotions control cheysuko! Trades enduku enter avutunavuu think cheysuko!”
-              </p>
-            </div>
-          </div>
-          <span className="text-xs font-semibold text-loss hover:underline shrink-0">
-            View Lockout Notice →
-          </span>
-        </div>
-      ) : isDailyWarning ? (
+      {/* Daily Discipline Warning Banner (Non-blocking) */}
+      {isDailyWarning && (
         <div
           onClick={() => triggerDisciplineAlert('warning', todayTradesCount)}
           className="animate-rise rounded-xl border border-amber-500/60 bg-amber-500/10 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 cursor-pointer shadow-[0_0_20px_rgba(245,158,11,0.2)] hover:border-amber-400 transition"
@@ -149,7 +125,7 @@ export const DashboardView = () => {
             </div>
             <div>
               <p className="text-xs font-bold text-amber-400 tracking-wide flex items-center gap-2">
-                <span>DAILY DISCIPLINE WARNING ({todayTradesCount}/5 TRADES TODAY)</span>
+                <span>DAILY DISCIPLINE WARNING ({todayTradesCount} TRADES TODAY)</span>
               </p>
               <p className="text-sm font-bold text-amber-100 mt-0.5">
                 “Emotions control cheysuko! Trades enduku enter avutunavuu think cheysuko!”
@@ -160,7 +136,7 @@ export const DashboardView = () => {
             Check Emotions →
           </span>
         </div>
-      ) : null}
+      )}
 
       {/* Top 4 Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">

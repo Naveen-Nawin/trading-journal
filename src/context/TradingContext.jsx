@@ -6,7 +6,7 @@ import { calculateStats } from '../utils/calculations';
 import { setLiveExchangeRate, LIVE_USD_TO_INR_RATE, compareTradesDescending } from '../utils/formatters';
 import { useAuth } from './AuthContext';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { playWarningTone, playHeavyWarningSound } from '../utils/audioAlerts';
+import { playWarningTone } from '../utils/audioAlerts';
 import { getEffectiveTradePips, getEffectiveTradeRR } from '../utils/pipsAndRR';
 import { serializeTradesToCSV, parseTradesFromCSV } from '../utils/csvHelper';
 import {
@@ -442,22 +442,7 @@ export const TradingProvider = ({ children }) => {
   const stats = useMemo(() => calculateStats(trades), [trades]);
 
   // Discipline & Overtrading Protection: minimum 3 trades warning, 5 trades lock
-  // knr4ul@gmail.com is granted an exemption from the daily 5-trade limit
-  const isExemptFromDailyLimit = useMemo(() => {
-    const userEmail = (user?.email || '').toLowerCase().trim();
-    if (userEmail === 'knr4ul@gmail.com') return true;
-    try {
-      const savedUserStr = localStorage.getItem('pipdesk_user_obj');
-      if (savedUserStr) {
-        const saved = JSON.parse(savedUserStr);
-        if ((saved?.email || '').toLowerCase().trim() === 'knr4ul@gmail.com') {
-          return true;
-        }
-      }
-    } catch {}
-    return false;
-  }, [user?.email]);
-
+  // Discipline & Overtrading Protection: non-blocking soft warning at 3+ trades/day (no trade lock)
   const getLocalTodayStr = () => {
     const d = new Date();
     const year = d.getFullYear();
@@ -476,8 +461,8 @@ export const TradingProvider = ({ children }) => {
   }, [trades, todayDateStr]);
 
   const todayTradesCount = todayTrades.length;
-  const isDailyLocked = isExemptFromDailyLimit ? false : todayTradesCount >= 5;
-  const isDailyWarning = isExemptFromDailyLimit ? false : (todayTradesCount >= 3 && todayTradesCount < 5);
+  const isDailyLocked = false;
+  const isDailyWarning = todayTradesCount >= 3;
 
   const [disciplineAlert, setDisciplineAlert] = useState({
     isOpen: false,
@@ -490,25 +475,14 @@ export const TradingProvider = ({ children }) => {
     setDisciplineAlert((prev) => ({ ...prev, isOpen: false }));
   };
 
-  const triggerDisciplineAlert = (type, count) => {
-    if (isExemptFromDailyLimit) return;
-    if (type === 'lock') {
-      playHeavyWarningSound();
-      setDisciplineAlert({
-        isOpen: true,
-        type: 'lock',
-        count: count >= 5 ? count : 5,
-        message: 'Emotions control cheysuko! Trades enduku enter avutunavuu think cheysuko!',
-      });
-    } else {
-      playWarningTone();
-      setDisciplineAlert({
-        isOpen: true,
-        type: 'warning',
-        count: count,
-        message: 'Emotions control cheysuko! Trades enduku enter avutunavuu think cheysuko!',
-      });
-    }
+  const triggerDisciplineAlert = (_type, count) => {
+    playWarningTone();
+    setDisciplineAlert({
+      isOpen: true,
+      type: 'warning',
+      count,
+      message: 'Emotions control cheysuko! Trades enduku enter avutunavuu think cheysuko!',
+    });
   };
 
   // Confetti helper
@@ -532,12 +506,6 @@ export const TradingProvider = ({ children }) => {
       const dateVal = t.date || t.opened_at || (t.closed_at ? t.closed_at.slice(0, 10) : '');
       return dateVal && dateVal.slice(0, 10) === currentTodayStr;
     }).length;
-
-    // Check if daily limit reached
-    if (!isExemptFromDailyLimit && currentTodayCount >= 5) {
-      triggerDisciplineAlert('lock', currentTodayCount);
-      return { success: false, error: 'Daily limit reached (5/5 trades).' };
-    }
 
     const tradeWithId = sanitizeTradeData({
       ...newTrade,
@@ -582,21 +550,15 @@ export const TradingProvider = ({ children }) => {
 
     setTrades((prev) => [tradeWithId, ...prev].sort(compareTradesDescending));
 
-    // Check trade count for today
-    if (!isExemptFromDailyLimit) {
-      const tradeDateVal = tradeWithId.date || tradeWithId.opened_at || (tradeWithId.closed_at ? tradeWithId.closed_at.slice(0, 10) : '');
-      const isTodayTrade = !tradeDateVal || tradeDateVal.slice(0, 10) === currentTodayStr;
-      const newCount = isTodayTrade ? currentTodayCount + 1 : currentTodayCount;
+    // Soft non-blocking discipline reminder at 3+ trades/day
+    const tradeDateVal = tradeWithId.date || tradeWithId.opened_at || (tradeWithId.closed_at ? tradeWithId.closed_at.slice(0, 10) : '');
+    const isTodayTrade = !tradeDateVal || tradeDateVal.slice(0, 10) === currentTodayStr;
+    const newCount = isTodayTrade ? currentTodayCount + 1 : currentTodayCount;
 
-      if (newCount >= 5) {
-        setTimeout(() => {
-          triggerDisciplineAlert('lock', newCount);
-        }, 350);
-      } else if (newCount >= 3) {
-        setTimeout(() => {
-          triggerDisciplineAlert('warning', newCount);
-        }, 350);
-      }
+    if (newCount >= 3) {
+      setTimeout(() => {
+        triggerDisciplineAlert('warning', newCount);
+      }, 350);
     }
 
     if (tradeWithId.status === 'CLOSED' && tradeWithId.pnl > 0) {
@@ -1146,7 +1108,6 @@ export const TradingProvider = ({ children }) => {
         todayTradesCount,
         isDailyLocked,
         isDailyWarning,
-        isExemptFromDailyLimit,
         disciplineAlert,
         triggerDisciplineAlert,
         dismissDisciplineAlert,
