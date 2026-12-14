@@ -6,6 +6,25 @@ const AuthContext = createContext(null);
 
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000; // 5 hours in milliseconds
 
+const isNetworkFetchError = (errOrMsg) => {
+  const msg = String(errOrMsg?.message || errOrMsg || '').toLowerCase();
+  return (
+    msg.includes('networkerror') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('network request failed') ||
+    msg.includes('fetch')
+  );
+};
+
+const formatAuthErrorMessage = (errOrMsg) => {
+  const raw = errOrMsg?.message || String(errOrMsg || 'Authentication failed.');
+  if (isNetworkFetchError(raw)) {
+    return 'Network error: Unable to reach the cloud server (supabase.co). Your ISP/DNS, VPN, or browser privacy blocker may be blocking the connection. Try switching DNS (1.1.1.1 / 8.8.8.8), disabling ad/tracking blockers for this site, or switching networks.';
+  }
+  return raw;
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(() => {
     try {
@@ -132,26 +151,42 @@ export const AuthProvider = ({ children }) => {
     const cleanEmail = email.trim().toLowerCase();
 
     if (isSupabaseConfigured) {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password,
-      });
+      try {
+        let { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
 
-      if (error) {
-        setAuthError(error.message);
-        throw error;
+        // Automatic single retry on transient network fetch failure
+        if (error && isNetworkFetchError(error)) {
+          await new Promise((r) => setTimeout(r, 450));
+          ({ data, error } = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password,
+          }));
+        }
+
+        if (error) {
+          const msg = formatAuthErrorMessage(error);
+          setAuthError(msg);
+          throw new Error(msg);
+        }
+
+        const userObj = {
+          id: data.user.id,
+          email: data.user.email,
+          name: data.user.user_metadata?.name || cleanEmail.split('@')[0],
+        };
+
+        if (!skipSetUser) {
+          finalizeAuth(userObj, data.session.access_token);
+        }
+        return { user: userObj, token: data.session.access_token, data };
+      } catch (err) {
+        const msg = formatAuthErrorMessage(err);
+        setAuthError(msg);
+        throw err;
       }
-
-      const userObj = {
-        id: data.user.id,
-        email: data.user.email,
-        name: data.user.user_metadata?.name || cleanEmail.split('@')[0],
-      };
-
-      if (!skipSetUser) {
-        finalizeAuth(userObj, data.session.access_token);
-      }
-      return { user: userObj, token: data.session.access_token, data };
     }
 
     // Fallback to Express backend if Supabase not configured
@@ -181,39 +216,57 @@ export const AuthProvider = ({ children }) => {
     const cleanName = (name && name.trim()) || cleanEmail.split('@')[0];
 
     if (isSupabaseConfigured) {
-      const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: {
-          data: { name: cleanName },
-        },
-      });
+      try {
+        let { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: { name: cleanName },
+          },
+        });
 
-      if (error) {
-        setAuthError(error.message);
-        throw error;
-      }
+        if (error && isNetworkFetchError(error)) {
+          await new Promise((r) => setTimeout(r, 450));
+          ({ data, error } = await supabase.auth.signUp({
+            email: cleanEmail,
+            password,
+            options: {
+              data: { name: cleanName },
+            },
+          }));
+        }
 
-      // If session returned immediately (email confirmation disabled or auto-confirmed)
-      if (data?.session) {
-        const userObj = {
-          id: data.user.id,
-          email: data.user.email,
-          name: cleanName,
-        };
-        if (!skipSetUser) {
-          finalizeAuth(userObj, data.session.access_token);
+        if (error) {
+          const msg = formatAuthErrorMessage(error);
+          setAuthError(msg);
+          throw new Error(msg);
         }
-        return { user: userObj, token: data.session.access_token, data };
-      } else if (data?.user) {
-        // Try logging in directly
-        try {
-          return await login(cleanEmail, password, { skipSetUser });
-        } catch {
-          setAuthError('Account created! Please check your email or log in.');
+
+        // If session returned immediately (email confirmation disabled or auto-confirmed)
+        if (data?.session) {
+          const userObj = {
+            id: data.user.id,
+            email: data.user.email,
+            name: cleanName,
+          };
+          if (!skipSetUser) {
+            finalizeAuth(userObj, data.session.access_token);
+          }
+          return { user: userObj, token: data.session.access_token, data };
+        } else if (data?.user) {
+          // Try logging in directly
+          try {
+            return await login(cleanEmail, password, { skipSetUser });
+          } catch {
+            setAuthError('Account created! Please check your email or log in.');
+          }
         }
+        return data;
+      } catch (err) {
+        const msg = formatAuthErrorMessage(err);
+        setAuthError(msg);
+        throw err;
       }
-      return data;
     }
 
     // Fallback to Express backend
